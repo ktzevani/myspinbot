@@ -30,6 +30,9 @@ class StreamAdapter:
         self.stream = stream
         self.cb = cb
 
+    def isatty(self):
+        return False
+
     def write(self, data):
         self.stream.write(data)
         self.cb()
