@@ -2,7 +2,7 @@
 
 ## 📖 Overview
 
-This document explains the unified JSON Schema strategy used across **Control Plane** (Node.js backend) and **Data Plane** (Python worker), the automated **codegen workflow**, and the shared **configuration system**.
+The present document explains the unified JSON Schema strategy used across **Control Plane** (Node.js backend) and **Data Plane** (Python worker), the automated **codegen workflow**, and the shared **configuration system**.
 
 It is designed as a high‑level explanation suitable for onboarding new contributors or AI agents, without duplicating project code.
 
@@ -20,10 +20,10 @@ Modern multi‑language ystems often duplicate data models, leading to:
 /common/config/schemas
 ```
 
-From these schemas:
+From these schemas a generation automation produces data models/validation components for each runtime:
 
-* The **backend** generates **AJV validators** for runtime validation
-* The **worker** generates **Pydantic models** for runtime parsing & validation
+* **AJV validators** are generated for **backend** (Control Plane, Node.js Process)
+* **Pydantic models** are generated for the **worker** (Data Plane, Python Process)
 
 This ensures:
 
@@ -59,11 +59,11 @@ Shared schemas unify the entire system — from capability manifests to job mess
         └── configuration.schema.json
 ```
 
-Each schema describes a clear domain object:
+Each schema directory corresponds to a clear domain:
 
 * Capabilities & manifests
 * Job lifecycle messages
-* Worker/backend configuration
+* Worker/backend configurations
 
 
 # 4. Codegen Workflow (Backend + Worker)
@@ -90,7 +90,7 @@ sequenceDiagram
 - Backend -> `backend/src/validators/...`
 - Worker -> `worker/src/worker/models/...`
 
-This workflow executes before starting backend or worker.
+This workflow executes prior starting backend or worker containers.
 
 
 # 5. Backend: Using Generated Validators
@@ -144,7 +144,7 @@ flowchart TD
   F --> G[Create Singleton Config]
 ```
 
-This produces a single configuration object validated at startup.
+This produces a single configuration object validated at startup for each runtime.
 
 # 8. Capabilities System Overview
 
@@ -155,7 +155,7 @@ A capability manifest contains:
 * Metadata
 * Input/output schemas
 * Runtime behavior
-* Handler binding
+* Task/Services binding
 
 Backend and worker both consume the same manifest.
 
@@ -205,7 +205,7 @@ Both depend on the generated models.
 ## 9.3 Adding a New Worker Capability
 
 1. Define capability in `common/config/schemas/capabilities/...`
-2. Add handler implementation in worker
+2. Add task implementation in worker
 3. Run codegen
 4. Start worker → it loads validated manifest
 5. Backend auto‑recognizes the new capability
@@ -218,7 +218,7 @@ Both depend on the generated models.
    `/common/config/schemas/config/configuration.schema.json`
 2. Add the property to the relevant `.json` file(s)
 3. Run codegen
-4. Backend/worker will expose it in their singleton config
+4. Backend/worker will expose it in their config singleton
 
 ---
 

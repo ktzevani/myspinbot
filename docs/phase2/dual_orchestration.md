@@ -8,28 +8,28 @@ Each environment implements its own **executor** facility able to poll designate
 
 At any given time a job can be active on either the control plane or the data plane, but not both. Hence, parallel execution of the same job is not supported across planes. 
 
-> 🚀 **[Future Work]:** Same limitations will not apply during in-plane processing though, **in-plane parallel execution of independent sub-tasks** will be supported, see [below](#7-future-work).
+> 🚀 **[Future Work]:** Same limitations will not apply during in-plane processing, **in-plane parallel execution of independent sub-tasks** will be supported as described in [future work section below](#7-future-work).
 
-During the distributed processing of a job, the graph is being communicated back and forth across the planes through the Redis Streams as execution progresses. Each side processes the ready-to-be-executed nodes of it's respective type reflecting sub-tasks assigned to the specific plane, ensuring modularity, transparency, and resilience while at the same time respecting node inter-dependencies guaranteeing the execution order that the workflow imposes.
+During the distributed processing of a job, the graph is being communicated back and forth across the planes through the Redis Streams as execution progresses. Each side processes its ready-to-be-executed nodes (of respective type) corresponding to sub-tasks assigned to the specific plane. This ensures modularity, transparency, and resilience while at the same time respects node inter-dependencies guaranteeing the execution order that the workflow imposes.
 
-> 🚀 **[Future Work]:** Building upon this foundation, MySpinBot will introduce a fully autonomous **Agentic Planning Layer**, for details see [below](#7-future-work).
+> 🚀 **[Future Work]:** Building upon this foundation, MySpinBot will introduce a fully autonomous **Agentic Planning Layer**, for details see [future work section below](#7-future-work).
 
 ## 1. Architectural Concept
 
 | Plane             | Runtime                          | Responsibilities                                                                                                                                                      |
 | ----------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Control Plane** | Node.js + LangGraph.js           | Defines and initializes graphs, executes API and LLM-related nodes, manages workflow state, load hybrid graphs from file (to be replaced by agentic planning), and coordinates handoffs. |
-| **Data Plane**    | Python + LangGraph.py | Executes GPU-intensive tasks such as LoRA training, TTS synthesis, rendering, or diffusion; publishes progress metrics and places updated graph state back in streams.               |
+| **Control Plane** | Node.js + LangGraph.js           | Defines and initializes graphs, executes API and LLM-related nodes (sub-tasks), manages workflow state, loads hybrid graphs from file (to be replaced by agentic planning), and coordinates graph handoffs. |
+| **Data Plane**    | Python + LangGraph.py | Executes GPU-intensive sub-tasks, e.g. LoRA training, TTS synthesis, rendering, or diffusion; publishes progress metrics and places updated graph back in streams.               |
 
-Both planes operate on the same declarative LangGraph representation, which describes **what** should happen (the DAG structure and parameters) but not **how** each node is implemented. Each node references the actual task by a qualified service name which acts as service/task ID. The list of available services each plane support along with descriptions of each service (to be used by the planner) are advertised in the [**plane's capabilities manifest**](./shared_schemas.md#8-capabilities-system-overview). The actual implementation is bound dynamically at runtime by each plane using its plane-local task registry.
+Both planes operate on the same declarative LangGraph representation, which describes **what** should happen (the DAG structure and parameters) but not **how** each node is implemented. Each node references the actual task by a qualified service name which acts as service/task ID. The list of available services each plane supports along with descriptions of each service (to be used by the planner) are advertised in the [**plane's capabilities manifest**](./shared_schemas.md#8-capabilities-system-overview). The actual implementation is bound dynamically at runtime using plane-specific task registries.
 
 ## 2. Fixed Custom Workflows
 
 >  🚀 **[Future Work]:** To be replaced by the **Planning Layer**, see [below](#7-future-work).
 
-At current project phase instead of a fully autonomous planning layer as is planned in projects roadmap, **MySpinBot** supports the definition and consumption of custom workflows in JSON format. The *backend API* provides endpoints their internal logic of which configure and invoke these predefined custom workflows which in turn the *frontend layer* makes use of to provide to users the means to initiate the execution, e.g. generation of a video of a speaking avatar taking as input a single image, an audio voice sample and a reference text for that sample to train the voice synthesis.
+Currently instead of a fully autonomous planning layer, as is planned, **MySpinBot** only supports the definition and consumption of fixed custom workflows in JSON format. The *backend API* provides endpoints their internal logic of which configures and invokes these predefined custom workflows. The *frontend layer* in turn exposes these in the GUI to provide to users the means to initiate the execution, e.g. generation of a video of a speaking avatar taking as input a single image, an audio voice sample and a reference text for that sample to train the voice synthesis.
 
-This custom workflows are looking like following:
+E.g. the **InfiniteTalk** custom workflows looks like this:
 
 ```json
   "f5tts_infinitetalk": {
@@ -83,22 +83,23 @@ This custom workflows are looking like following:
   }
 ```
 
+More details on the above can be found [here](../phase3/infinite_talk.md).
+
 ## 3. Core Execution Model
 
 1. **Load Graph Definition**
-    - Custom hybrid execution graphs are predefined and reside in `./backend/config/pipelines.json` file.
-    - Fixed logic in backend loads the graph from file.
+    - Custom hybrid execution graphs are predefined and reside in `./backend/config/pipelines.json` file
+    - Fixed logic in backend loads the graph from file
     - Each node specifies a `service` name, targeted `plane`, and task-specific parameters
-    - The graph is serialized to JSON and enqueued via Redis Streams.
-
->  🚀 **[Future Work]:** This will be replaced by **Graph Definition from Agentic Planner**, see details [below](#7-future-work).
+    - The graph is serialized to JSON and enqueued via Redis Streams
 
 2. **Execution**
 
-   - Plane executor is constantly polling Redis Streams for new jobs. When a new jobs is in the stream it claims it and acquires the workflow graph.
-   - Then each runtime processes the workflow graph in a similar manner:
+   - Plane executor is constantly polling Redis Streams for new jobs. When a new job is introduced in the stream, the executor attempts to claim it so that it can acquire the workflow graph.
+   - Upon successful job claim, each runtime processes the workflow graph in a similar manner, e.g.:
 
      ```python
+     # Python Worker
      async def _process_job(self, entry: Dict[str, Any]) -> ExecutorResult:
      # Acquire workflow out of payload (entry)
      workflow = LanggraphWorkflow.model_validate(raw_graph)
@@ -111,6 +112,7 @@ This custom workflows are looking like following:
      or
 
      ```js
+     // Control Process
      async #processJob(entryId, fields) {
       // Acruire graph out of payload (fields)
       this.#validateGraph(graph);
@@ -119,15 +121,13 @@ This custom workflows are looking like following:
      }
      ```
 
-   - LangGraph automatically detects which nodes are ready (dependencies satisfied, plane matches current runtime, status not completed) and marks them for execution.
+   - LangGraph automatically detects which nodes are ready (i.e. dependencies satisfied, plane matches current runtime, status not completed) and marks them for execution.
    - Executor loop processes each of these nodes sequentialy
-   - `status` fields of completed nodes are updated according to the outcome and any output is stored in node properties for the downstream nodes to use (i.e. so the state of the entire graph gets updated as nodes are processed and the workflow progresses).
-
->  🚀 **[Future Work]:** Current sequential processing of ready nodes will be replaced by parallel one in both planes, see [below](#7-future-work).
+   - `status` fields of completed nodes are updated according to the outcome and any output needed for downstream nodes is staged in node properties inside the workflow graph. This means that the state of the entire graph gets updated as nodes are processed and the job progresses.
 
 3. **Handoff Cycle and Job Termination**
 
-   - When no further nodes of the current plane remain executable, the runtime serializes the updated graph and publishes it back to the Redis stream for the opposite plane.
+   - When no further ready-to-be-execute nodes remain, the executor serializes the updated graph and it either publishes it back to the Redis stream for the opposite plane, further more if all nodes are marked as `completed` and the workflow is processed by control plane then the job is marked as complete and is acknowledged one final time.
    - Example:
      - Node.js after finishing local nodes: `XADD jobs:python ...`
      - Python worker after finishing GPU nodes: `XADD jobs:node ...`
@@ -176,9 +176,9 @@ A serialized graph JSON looks like this:
 ## 5. Serialization Rules
 
 - **Declarative only:** no executable code crosses boundaries; both planes share only data.
-- **Bindings:** each runtime maintains its own task registry and is responsible for constructing and returning upon request it **capabilities manifest** listing the supported services.
-- **Outputs:** the output of each node must be JSON-serializable, stored in `output` node property and composed in case of raw/large artifacts of reference URIs to objects storage (e.g., MinIO paths).
-- **Status updates:** executor updates the status of each node and its output property after a sub-task is finished and before the next processing cycle.
+- **Bindings:** each runtime maintains its own task registry and is responsible for constructing and returning upon request its **capabilities manifest** listing the supported services.
+- **Outputs:** the output of each node must be JSON-serializable, and stored inside `output` node property. In the case of large/binary artifacts, artifacts are pushed to object storage and reference URIs (e.g., MinIO paths) are introduced in the `output` dictionary instead.
+- **Status updates:** executor updates the status of each node and its output property after a sub-task is finished and before the next processing cycle starts.
 
 ## 6. Advantages of the design
 
@@ -186,22 +186,20 @@ A serialized graph JSON looks like this:
 - **Fault Tolerance:** each graph snapshot is self-contained and can be reloaded after crash or restart.
 - **Language-Agnostic:** Node and Python share same schema.
 - **Observability:** consistent progress tracking and Prometheus metrics across both planes.
-- **Extensibility:** new task types can be added simply by registering handlers in either runtime and advertising them in the capabilities manifest.
+- **Extensibility:** in either runtime, new tasks can be added simply by introducing definitions in code, push them into task registries and provide descriptions in capabilities manifest (following established schema).
 
-- **Dynamic Agentic Planning:** LLM-driven agent synthesizes hybrid workflows dynamically from structure prompts and worker capabilities.
-
-The planner uses this data to compose a LangGraph JSON with the correct sequence of nodes, planes, and dependencies.
+- **Dynamic Agentic Planning:** LLM-driven agent synthesizes hybrid workflows dynamically from structure prompts and worker capabilities **TO BE INTRODUCED**.
 
 ## 7. Future Work
 
-The future enhanced version of **Dual-Plane LangGraph Orchestration** will introduce an intelligent agent living on control plane, capable of generating hybrid workflows from user goals and system capabilities. This agentic layer will create a context-aware LangGraph specification that spans both Node.js and Python runtimes. This future roadmap envisions the planner itself becoming iterative and self-evaluating—a step toward a truly autonomous orchestration system capable of reasoning, planning, and optimizing its own execution graphs dynamically. 
+In future versions, **Dual-Plane LangGraph Orchestration** will introduce an intelligent agent living on control plane, capable of generating hybrid workflows from user goals and system capabilities. This agentic layer will create a context-aware LangGraph specification that spans both Node.js and Python runtimes. This future roadmap envisions the planner itself becoming iterative and self-evaluating—a step toward a truly autonomous orchestration system capable of reasoning, planning, and optimizing its own execution graphs dynamically. 
 
 Below are listed all future enhancements that **dual-plane orchestration** layer will undergo as the project evolves to reach said goals:
 
-- **Agentic Planner** is to be introduced in place of **custom workflows**. This will be carried out in two phases
+- **Agentic Planner** is to be put in place of **custom workflows**. This will be carried out in two phases
   1. It will initially be defined as a **single-pass planner** where the underlying llm will take a templatized prompt with the user input, the capabilities manifest and the hybrid execution graph schema and it will output a custom workflow for the infrastructure to process.
 
-  2. The previous simple planner will be evolved into an **autonomous iterative planning agent** with the addition of its own **evaluation layer** that will be utilized to close the agentic loop. In this design, the planner would generate **intermediate LangGraphs** as part of an optimization process until it conclude to the optimal one that satisfies user input and evaluator criteria. 
+  2. Then, it will be evolved into an **autonomous iterative planning agent** with the addition of its own **evaluation layer** that will be utilized to close the agentic loop. Under this design, the planner would generate **intermediate workflow graphs** as part of an optimization process until it conclude to the optimal one that satisfies user input and evaluator criteria. 
 
   The **evaluation loop** will address things like:
 
@@ -239,7 +237,7 @@ Below are listed all future enhancements that **dual-plane orchestration** layer
   }
   ```
 
-- **In-plane parallel execution of independent sub-tasks** will be enabled in future iteration.
+- **In-plane parallel execution of independent sub-tasks** will be also be implemented in future iteration.
   - Data plane executor will support this with the introduction of **Dramatiq**
   - Control plane with **BullMQ**
   
