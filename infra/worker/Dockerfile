@@ -222,7 +222,7 @@ WORKDIR ${WORKER_HOME}
 
 RUN [ "$WORKER_MODE" = "comfyui" ] && git clone https://github.com/comfyanonymous/ComfyUI.git . && \
     cd $WORKER_HOME/custom_nodes && git clone https://github.com/ltdrdata/ComfyUI-Manager.git comfyui-manager && \
-    git clone https://github.com/diodiogod/TTS-Audio-Suite.git tts_audio_suite && \
+    git clone --branch v0.9.2 https://github.com/diodiogod/TTS-Audio-Suite.git tts_audio_suite && \
     git clone https://github.com/kijai/ComfyUI-WanVideoWrapper.git ComfyUI-WanVideoWrapper && \
     git clone https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git comfyui-videohelpersuite && \
     git clone https://github.com/christian-byrne/audio-separation-nodes-comfyui.git audio-separation-nodes-comfyui && \
